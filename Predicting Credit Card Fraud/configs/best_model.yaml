@@ -1,0 +1,114 @@
+# ==============================================================================
+# BEST MODEL & ENSEMBLE CONFIGURATION
+# Kaggle Playground Series S6E11 — Credit Card Fraud Detection
+# ==============================================================================
+
+competition:
+  name: "playground-series-s6e11"
+  task: "binary_classification"
+  target: "is_fraud"
+  id_column: "id"
+  metric_primary: "roc_auc"
+  metric_secondary: "pr_auc"
+  fraud_prevalence: 0.016708
+
+data:
+  train_path: "data/train.csv"
+  test_path: "data/test.csv"
+  sample_submission_path: "data/sample_submission.csv"
+  train_rows: 699960
+  test_rows: 299984
+  train_indices_path: "models/train_indices.npy"
+  valid_indices_path: "models/valid_indices.npy"
+  train_split_rows: 559968
+  holdout_split_rows: 139992
+
+feature_engineering:
+  key_digit_features:
+    - "amt_cents"
+    - "hours_since_last_txn_cent"
+    - "amt_is_round"
+    - "amt_leading_digit"
+    - "merchant_risk_score_leading1"
+  bayesian_target_encoding:
+    smoothing_alpha: 50.0
+    keys:
+      - "merchant_id"
+      - "category"
+      - "job"
+      - "state"
+      - "payment_method"
+      - "auth_method"
+
+best_submission_1:
+  output_path: "submissions/best_submission_1.csv"
+  original_filename: "submission_phase8_cross_phase.csv"
+  strategy: "Convex_Blend_DirectAUC"
+  candidate_pool: "Extended_10_Models"
+  kaggle_public_roc_auc: 0.94866
+  local_holdout_roc_auc: 0.947517
+  local_holdout_pr_auc: 0.528836
+  meta_oof_roc_auc: 0.948472
+  sha256: "8284cc141c5fbbb9b5955d2626f9cf9cef5189ec2fa2e011628f4a9060262e9e"
+  reproduction_script: "src/predict.py --verify-best"
+  weights:
+    P6_XGB_depth2: 0.2821
+    P7_CAT_D4: 0.2348
+    P5_Ensemble_V2: 0.1376
+    P7_LGBM_S999: 0.1265
+    P7_TE7_LR_6K: 0.1000
+    P7_XGB_D3: 0.0633
+    P7_Ensemble_V3: 0.0558
+    P6_CatBoost_depth3: 0.0000
+    P6_Ensemble_Best: 0.0000
+    P7_TE7_BAYES_7K: 0.0000
+
+best_submission_2:
+  output_path: "submissions/best_submission_2.csv"
+  original_filename: "submission_phase8_super_ensemble.csv"
+  strategy: "Super_Stack_V4"
+  candidate_pool: "8_Diverse_Models"
+  kaggle_public_roc_auc: 0.94864
+  local_holdout_roc_auc: 0.947520
+  local_holdout_pr_auc: 0.528817
+  meta_oof_roc_auc: 0.948485
+  sha256: "157104dba9c361238123f206fc12e086fb7ae43269b729b073568f03980d7c1d"
+  reproduction_script: "src/predict.py --verify-best"
+  weights:
+    CatBoost_Depth4: 0.2837
+    XGB_Depth2: 0.2738
+    TE_LR_6K: 0.2292
+    LGBM_5Seed_Bag: 0.1091
+    TE_Bayes_7K: 0.0885
+    Linear_LogReg_L2: 0.0157
+    Neural_MLP_Wide: 0.0000
+    LGBM_S999: 0.0000
+
+model_hyperparameters:
+  lightgbm_ultra_shallow:
+    objective: "binary"
+    metric: "auc"
+    num_leaves: 3
+    max_depth: 2
+    learning_rate: 0.05
+    min_child_samples: 100
+    subsample: 0.8
+    colsample_bytree: 0.8
+    n_estimators: 1500
+
+  xgboost_ultra_shallow:
+    objective: "binary:logistic"
+    eval_metric: "auc"
+    max_depth: 2
+    learning_rate: 0.05
+    subsample: 0.8
+    colsample_bytree: 0.8
+    n_estimators: 1500
+
+  catboost_oblivious:
+    loss_function: "Logloss"
+    eval_metric: "AUC"
+    depth: 4
+    learning_rate: 0.04
+    l2_leaf_reg: 5.0
+    iterations: 1500
