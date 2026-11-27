@@ -1,36 +1,19 @@
-# Byte-compiled / optimized / DLL files
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
-
-# C extensions
-*.so
-
-# Distribution / packaging
+*.egg-info/
 .Python
 build/
-develop-eggs/
 dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
 *.egg
 
 # Virtual environments
+.venv/
 venv/
 env/
 ENV/
-.venv/
 
-# IDE / Editor artifacts
+# IDE / Editor
 .vscode/
 .idea/
 *.swp
@@ -38,25 +21,20 @@ ENV/
 *~
 .DS_Store
 
-# Temporary outputs & logs
-catboost_info/
+# Logs & temp
 *.log
 *.tmp
 *.tfevents*
-latest_user_request.txt
+catboost_info/
 
-# Jupyter Notebook checkpoints
+# Jupyter
 .ipynb_checkpoints/
 *-checkpoint.ipynb
 
-# Scratch files
-scratch/
-
+# Data & artifacts (not committed; download via Kaggle CLI)
 data/
-models/*.joblib
-models/*.npy
+models/
 outputs/
-__pycache__/
-*.pyc
-.venv/
-venv/
+
+# Kaggle submission CSVs are regenerable artifacts
+submissions/*.csv
