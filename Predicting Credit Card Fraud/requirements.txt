@@ -1,9 +1,20 @@
-numpy==1.26.4
+# Core
+numpy==2.4.6
 scipy==1.17.1
-pandas==3.0.6
-scikit-learn==1.9.0
+pandas==3.1.1
+scikit-learn==1.9.1
+joblib==1.6.0
+
+# Gradient boosting
 lightgbm==4.7.0
 xgboost==3.2.0
 catboost==1.2.10
-joblib==1.5.3
+
+# Deep learning tabular models (RealMLP / TabM) — requires CUDA build
+# Install torch separately: pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu121
+torch==2.5.1
+rtdl-num-embeddings==0.0.12
+tabm==0.0.3
+
+# Visualization
 matplotlib==3.11.2
