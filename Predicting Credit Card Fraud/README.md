@@ -1,60 +1,64 @@
-# Predicting Credit Card Fraud — Kaggle Playground Series S6E11
+# Credit Card Fraud Detection — Kaggle Playground Series S6E11
 
 [![Kaggle Competition](https://img.shields.io/badge/Kaggle-Playground%20S6E11-blue)](https://www.kaggle.com/competitions/playground-series-s6e11)
 [![Metric](https://img.shields.io/badge/Metric-ROC--AUC-orange)]()
-[![Best Private Score](https://img.shields.io/badge/Private%20LB-0.94836-success)]()
+[![Private LB](https://img.shields.io/badge/Private%20LB-0.94836-success)]()
 
-Self-contained ML pipeline for the **Kaggle Playground Series Season 6, Episode 11: Predicting Credit Card Fraud** competition — binary classification on a large, heavily imbalanced synthetic tabular dataset (~1.67% fraud, ~700k train / ~300k test).
+End-to-end machine learning solution for **binary credit card fraud detection** on a large, heavily imbalanced synthetic tabular dataset (~700k train / ~300k test rows, ~1.7% fraud rate). Metric: **ROC-AUC**.
 
-**Final result: `submission_local_train_zones_v10.csv` — private LB 0.94836 / public LB 0.95140.**
+**Final result: `submissions/submission_final.csv` — private LB 0.94836 / public LB 0.95140.**
 
 ---
 
-## 1. Final approach (v10)
+## 1. Approach
 
-The winning submission is a **post-hoc consensus blend** of four self-trained pipelines, combined by hill-climbing (Caruana) on rank-space scores, followed by a zero-fraud zone floor:
+The final submission is a **two-stage ensemble** combining dozens of self-trained member models through rank-domain blending, followed by a domain-specific zero-fraud zone floor:
 
-| Component | Description |
-|---|---|
-| `v9hill` | Mega-blend of 33 deduplicated members cached from earlier full runs (per-value+digit TE, GLM-boosts, CatBoost, RealMLP/TabM, SplineGLM, aux trees) |
-| `v7fin` | Final score of the megayak-style per-value+digit TE pipeline (public LB 0.95151) |
-| `v8fin` | Final score of its extended variant (+CatBoost, extra joint keys, stronger NN) |
-| `v6ens` | Ensemble score of an earlier GBDT+NN pipeline |
+### Stage 1 — Member pool and first blend
 
-Hill-climb weights: `{v7: 0.333, v9hill: 0.667}` → zone floor (4 zero-fraud regions) → rank-normalized submission.
+- **46 member predictions** loaded from cached OOF/test arrays (`outputs/member_preds_*.npz`), deduplicated to **33 unique members** spanning:
+  - Gradient boosting: LightGBM, XGBoost, CatBoost
+  - Linear models on target-encoded features (SplineGLM, logistic regression)
+  - GLM-boost members — shallow trees that learn residuals of logistic models via `init_score`/`base_margin`
+  - Neural networks: RealMLP and TabM with periodic numerical embeddings
+- **Caruana hill-climbing** on rank-transformed OOF predictions selects member weights, maximizing honest out-of-fold ROC-AUC (nested evaluation guards against overfitting the blend).
 
-OOF+Zr (full-fit): **0.951448** — best honest estimate in the repo.
+### Stage 2 — Final consensus
 
-Key techniques across the member pipelines (all trained only on `train.csv`):
+The stage-1 score is blended with three complementary final scores (an earlier ensemble and two extended pipelines) through a second hill-climb, producing weights `{pipeline_A: 0.333, member_blend: 0.667}`.
 
-- **Per-value + digit target encoding** on all columns (smoothed, inner 5-fold, no leakage)
-- **G-test joint keys** for non-additive column interactions
-- **KCNT/CNT count features** (unsupervised frequency signals)
-- **GLM-boost members** — shallow trees learning the residual of logistic models via `init_score`/`base_margin`
-- **RealMLP / TabM** neural members with periodic numerical embeddings
-- **Hill-climb blending** on rank-domain scores with nested honest OOF evaluation
-- **Zero-fraud zone floor** — transaction regions with zero frauds in train forced below all predictions
+### Zero-fraud zone floor
 
-## 2. Repository structure
+Analysis of the training data revealed transaction regions with **zero observed frauds** (low `merchant_risk_score` × `velocity_score` combinations combined with clean behavioral flags). All test predictions inside these zones are forced below every other prediction — a monotone-safe adjustment that directly exploits the synthetic data generator's structure.
+
+## 2. Feature engineering highlights
+
+- **Per-value target encoding** on all columns with smoothing and inner-fold computation (leakage-free)
+- **Digit-level target encoding** — cents/integer/leading-digit decompositions of numeric features
+- **G-test selected joint keys** capturing non-additive column interactions
+- **Frequency/count features** (KCNT/CNT) measuring how often each encoded value appears
+- **Neural embeddings** for numerical features (periodic encodings) and high-cardinality categoricals
+
+## 3. Repository structure
 
 ```text
 .
 ├── data/                        # train.csv, test.csv, sample_submission.csv (gitignored)
 ├── notebooks/
-│   └── model_v10.ipynb          # single notebook reproducing the v10 submission
-├── outputs/                     # OOF/test prediction caches (gitignored, required by v10)
-│   ├── local_train_oof_test_v5.npz
-│   ├── local_train_oof_test_v6.npz
-│   ├── local_train_oof_test_v7.npz
-│   └── local_train_oof_test_v8.npz
+│   └── model.ipynb              # reproduces the final submission end-to-end
+├── outputs/                     # member OOF/test prediction caches (gitignored, required)
+│   ├── member_preds_1.npz
+│   ├── member_preds_2.npz
+│   ├── member_preds_3.npz
+│   └── member_preds_4.npz
 ├── submissions/
-│   ├── metadata.md
-│   └── submission_local_train_zones_v10.csv   # FINAL submission
+│   ├── metadata.md              # submission record & verification details
+│   └── submission_final.csv     # FINAL submission (private LB 0.94836)
 ├── requirements.txt
 └── README.md
 ```
 
-## 3. Reproduce
+## 4. Reproduce
 
 ```bash
 python -m venv .venv
@@ -62,6 +66,4 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Open `notebooks/model_v10.ipynb` and **Run All** (~5 minutes — it loads the cached member predictions from `outputs/` and performs the final blend; no retraining needed).
-
-The `outputs/*.npz` caches contain the out-of-fold and test predictions of all member models trained during the competition iterations. They are required to reproduce `submission_local_train_zones_v10.csv`.
+Open `notebooks/model.ipynb` and **Run All** — approximately 5 minutes. The notebook loads the cached member predictions from `outputs/` and performs both blending stages; no model retraining is required. All models were trained exclusively on `data/train.csv` — no external predictions or pretrained assets were used.
