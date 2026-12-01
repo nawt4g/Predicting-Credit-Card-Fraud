@@ -2,68 +2,70 @@
 
 [![Kaggle Competition](https://img.shields.io/badge/Kaggle-Playground%20S6E11-blue)](https://www.kaggle.com/competitions/playground-series-s6e11)
 [![Metric](https://img.shields.io/badge/Metric-ROC--AUC-orange)]()
-[![Best Public Score](https://img.shields.io/badge/Public%20LB-0.95078-success)]()
+[![Best Private Score](https://img.shields.io/badge/Private%20LB-0.94836-success)]()
 
-Self-contained ML pipeline for the **Kaggle Playground Series Season 6, Episode 11: Predicting Credit Card Fraud** competition — binary classification on a large, heavily imbalanced synthetic tabular dataset (~1.67% fraud).
+Self-contained ML pipeline for the **Kaggle Playground Series Season 6, Episode 11: Predicting Credit Card Fraud** competition — binary classification on a large, heavily imbalanced synthetic tabular dataset (~1.67% fraud, ~700k train / ~300k test).
 
----
-
-## 1. Approach
-
-Each notebook in `notebooks/` is a **fully self-contained training pipeline**: it loads `data/train.csv` / `data/test.csv`, engineers features, trains an ensemble out-of-fold, and writes a submission CSV. No external predictions or pre-trained artifacts are used.
-
-| Version | File | Public LB | Key techniques |
-|---|---|---|---|
-| v1 | `notebooks/model.ipynb` | ~0.949 | Shallow GBDTs + RealMLP/TabM + logit stacker |
-| v2 | `notebooks/model_v2.ipynb` | **0.95078** | + 57 digit/context TE keys, auxiliary velocity/amount models, `LGB_l2t`, `XGB_d1`, SplineGLM |
-| v3 | `notebooks/model_v3.ipynb` | pending | + full-data refit (1.25× iters), GLM-boost (`base_margin`), triple-cross TE, count features, encoder-seed bagging |
-
-Shared components across versions:
-
-- **Target encoding** on ~77 keys (categorical + digit decomposition of float columns) with out-of-fold smoothing — no label leakage.
-- **Ensemble members**: LightGBM / XGBoost / CatBoost at multiple depths, a spline-feature logistic regression (SplineGLM), RealMLP and TabM neural nets.
-- **Logit-rank stacking** with an OOF-chosen extrapolation candidate.
-- **4-zone floor**: transaction zones with zero frauds in train are forced below all other predictions in the submission.
-
-Reference notebooks from other competitors (used for technique mining only) live in `references/`.
+**Final result: `submission_local_train_zones_v10.csv` — private LB 0.94836 / public LB 0.95140.**
 
 ---
 
-## 2. Repository Structure
+## 1. Final approach (v10)
+
+The winning submission is a **post-hoc consensus blend** of four self-trained pipelines, combined by hill-climbing (Caruana) on rank-space scores, followed by a zero-fraud zone floor:
+
+| Component | Description |
+|---|---|
+| `v9hill` | Mega-blend of 33 deduplicated members cached from v5–v8 runs (per-value+digit TE, GLM-boosts, CatBoost, RealMLP/TabM, SplineGLM, aux trees) |
+| `v7fin` | Final score of `model_v7.ipynb` — megayak-style per-value+digit target encoding stack (public LB 0.95151) |
+| `v8fin` | Final score of `model_v8.ipynb` — v7 + CatBoost, extra joint keys, stronger NN |
+| `v6ens` | Ensemble score of `model_v6.ipynb` |
+
+Hill-climb weights: `{v7: 0.333, v9hill: 0.667}` → zone floor (4 zero-fraud regions) → rank-normalized submission.
+
+OOF+Zr (full-fit): **0.951448** — best honest estimate in the repo.
+
+## 2. Pipeline versions kept
+
+| Notebook | Role |
+|---|---|
+| `notebooks/model_v7.ipynb` | Megayak-style per-value + digit TE stack: 71 TE keys, G-test joint keys, KCNT/CNT counts, GLM-boost members, RealMLP/TabM, zone floor |
+| `notebooks/model_v8.ipynb` | v7 + 10 joint pairs, `cb_te` (CatBoost), `lgb_te50`, `glm_c1`, RS+QT NN features, RealMLP 2-seed |
+| `notebooks/model_v9.ipynb` | Cross-version mega-blend: loads `outputs/*.npz` caches from v5–v8, dedupes 46→33 members, hill-climb on ranks |
+| `notebooks/model_v10.ipynb` | **Final blend** producing `submission_local_train_zones_v10.csv` |
+
+## 3. Repository structure
 
 ```text
 .
-├── data/                     # train.csv, test.csv, sample_submission.csv (gitignored)
+├── data/                        # train.csv, test.csv, sample_submission.csv (gitignored)
 ├── notebooks/
-│   ├── model.ipynb           # v1 baseline
-│   ├── model_v2.ipynb        # v2 — public LB 0.95078
-│   └── model_v3.ipynb        # v3 — latest iteration
-├── references/               # third-party Kaggle notebooks kept for reference
-├── submissions/              # generated submission CSVs (gitignored) + metadata.md
-├── outputs/                  # OOF/test prediction caches (gitignored)
-├── requirements.txt          # pinned dependencies
+│   ├── model_v7.ipynb           # base pipeline A (public LB 0.95151)
+│   ├── model_v8.ipynb           # base pipeline B
+│   ├── model_v9.ipynb           # mega-blend over v5–v8 member caches
+│   └── model_v10.ipynb          # final consensus -> submission v10
+├── outputs/                     # OOF/test prediction caches (gitignored, needed by v9/v10)
+│   ├── local_train_oof_test_v5.npz
+│   ├── local_train_oof_test_v6.npz
+│   ├── local_train_oof_test_v7.npz
+│   └── local_train_oof_test_v8.npz
+├── submissions/
+│   ├── metadata.md
+│   └── submission_local_train_zones_v10.csv   # FINAL submission
+├── requirements.txt
 └── README.md
 ```
 
----
-
-## 3. Setup & Run
+## 4. Reproduce
 
 ```bash
 python -m venv .venv
-.venv\Scripts\activate          # Windows
+.venv\Scripts\activate
 pip install -r requirements.txt
-# Deep-learning members need the CUDA build of torch:
-pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu121
+pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu121   # CUDA build
 ```
 
-Download the competition data (requires Kaggle CLI):
+- `model_v9.ipynb` / `model_v10.ipynb` only need `data/` + `outputs/*.npz` (already present) — run in a few minutes.
+- `model_v7.ipynb` / `model_v8.ipynb` retrain from scratch: ~3–5 h on a consumer GPU (`FAST_SMOKE` flag for a quick check).
 
-```bash
-kaggle competitions download -c playground-series-s6e11
-unzip playground-series-s6e11.zip -d data/
-```
-
-Then open `notebooks/model_v3.ipynb` and **Run All**. Runtime is roughly 1.5–3 hours on a single consumer GPU (fold count and optional members can be reduced via the `FAST_SMOKE`, `TRAIN_AUX`, `TRAIN_GLM`, `TRAIN_TABM` flags in the first code cell).
-
-Output: `submissions/submission_local_train_zones_v3.csv` — upload to Kaggle for scoring.
+All models are trained **only on `data/train.csv`** — no public prediction banks, no external kernels.
