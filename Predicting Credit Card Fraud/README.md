@@ -46,6 +46,11 @@ Analysis of the training data revealed transaction regions with **zero observed 
 ├── data/                        # train.csv, test.csv, sample_submission.csv (gitignored)
 ├── notebooks/
 │   └── model.ipynb              # reproduces the final submission end-to-end
+├── tools/
+│   ├── train_run1.py            # member pipeline 1 (GBDT + GLM + NN, 10 members)
+│   ├── train_run2.py            # member pipeline 2 (GBDT + GLM-seeded + NN, 11 members)
+│   ├── train_run3.py            # member pipeline 3 (TE stack + GLM-boost + NN, 11 members)
+│   └── train_run4.py            # member pipeline 4 (extended TE stack + CatBoost + NN, 14 members)
 ├── outputs/                     # member OOF/test prediction caches (gitignored, required)
 │   ├── member_preds_1.npz
 │   ├── member_preds_2.npz
@@ -66,4 +71,19 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Open `notebooks/model.ipynb` and **Run All** — approximately 5 minutes. The notebook loads the cached member predictions from `outputs/` and performs both blending stages; no model retraining is required. All models were trained exclusively on `data/train.csv` — no external predictions or pretrained assets were used.
+### Blend-only (~5 minutes)
+
+Open `notebooks/model.ipynb` and **Run All**. The notebook loads the cached member predictions from `outputs/` and performs both blending stages.
+
+### Full retrain from scratch (~12–15 h on a consumer GPU)
+
+The same notebook detects missing caches and trains them automatically via `tools/train_run*.py` — each script is a standalone pipeline that writes its own `outputs/member_preds_*.npz`. Completed caches are skipped, so an interrupted run can simply be restarted. Individual pipelines can also be run directly:
+
+```bash
+python tools/train_run1.py   # ~3 h
+python tools/train_run2.py   # ~3 h
+python tools/train_run3.py   # ~4 h
+python tools/train_run4.py   # ~4–5 h
+```
+
+All models were trained exclusively on `data/train.csv` — no external predictions or pretrained assets were used.
