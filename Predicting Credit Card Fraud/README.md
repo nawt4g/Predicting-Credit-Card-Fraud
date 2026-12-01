@@ -16,35 +16,33 @@ The winning submission is a **post-hoc consensus blend** of four self-trained pi
 
 | Component | Description |
 |---|---|
-| `v9hill` | Mega-blend of 33 deduplicated members cached from v5–v8 runs (per-value+digit TE, GLM-boosts, CatBoost, RealMLP/TabM, SplineGLM, aux trees) |
-| `v7fin` | Final score of `model_v7.ipynb` — megayak-style per-value+digit target encoding stack (public LB 0.95151) |
-| `v8fin` | Final score of `model_v8.ipynb` — v7 + CatBoost, extra joint keys, stronger NN |
-| `v6ens` | Ensemble score of `model_v6.ipynb` |
+| `v9hill` | Mega-blend of 33 deduplicated members cached from earlier full runs (per-value+digit TE, GLM-boosts, CatBoost, RealMLP/TabM, SplineGLM, aux trees) |
+| `v7fin` | Final score of the megayak-style per-value+digit TE pipeline (public LB 0.95151) |
+| `v8fin` | Final score of its extended variant (+CatBoost, extra joint keys, stronger NN) |
+| `v6ens` | Ensemble score of an earlier GBDT+NN pipeline |
 
 Hill-climb weights: `{v7: 0.333, v9hill: 0.667}` → zone floor (4 zero-fraud regions) → rank-normalized submission.
 
 OOF+Zr (full-fit): **0.951448** — best honest estimate in the repo.
 
-## 2. Pipeline versions kept
+Key techniques across the member pipelines (all trained only on `train.csv`):
 
-| Notebook | Role |
-|---|---|
-| `notebooks/model_v7.ipynb` | Megayak-style per-value + digit TE stack: 71 TE keys, G-test joint keys, KCNT/CNT counts, GLM-boost members, RealMLP/TabM, zone floor |
-| `notebooks/model_v8.ipynb` | v7 + 10 joint pairs, `cb_te` (CatBoost), `lgb_te50`, `glm_c1`, RS+QT NN features, RealMLP 2-seed |
-| `notebooks/model_v9.ipynb` | Cross-version mega-blend: loads `outputs/*.npz` caches from v5–v8, dedupes 46→33 members, hill-climb on ranks |
-| `notebooks/model_v10.ipynb` | **Final blend** producing `submission_local_train_zones_v10.csv` |
+- **Per-value + digit target encoding** on all columns (smoothed, inner 5-fold, no leakage)
+- **G-test joint keys** for non-additive column interactions
+- **KCNT/CNT count features** (unsupervised frequency signals)
+- **GLM-boost members** — shallow trees learning the residual of logistic models via `init_score`/`base_margin`
+- **RealMLP / TabM** neural members with periodic numerical embeddings
+- **Hill-climb blending** on rank-domain scores with nested honest OOF evaluation
+- **Zero-fraud zone floor** — transaction regions with zero frauds in train forced below all predictions
 
-## 3. Repository structure
+## 2. Repository structure
 
 ```text
 .
 ├── data/                        # train.csv, test.csv, sample_submission.csv (gitignored)
 ├── notebooks/
-│   ├── model_v7.ipynb           # base pipeline A (public LB 0.95151)
-│   ├── model_v8.ipynb           # base pipeline B
-│   ├── model_v9.ipynb           # mega-blend over v5–v8 member caches
-│   └── model_v10.ipynb          # final consensus -> submission v10
-├── outputs/                     # OOF/test prediction caches (gitignored, needed by v9/v10)
+│   └── model_v10.ipynb          # single notebook reproducing the v10 submission
+├── outputs/                     # OOF/test prediction caches (gitignored, required by v10)
 │   ├── local_train_oof_test_v5.npz
 │   ├── local_train_oof_test_v6.npz
 │   ├── local_train_oof_test_v7.npz
@@ -56,16 +54,14 @@ OOF+Zr (full-fit): **0.951448** — best honest estimate in the repo.
 └── README.md
 ```
 
-## 4. Reproduce
+## 3. Reproduce
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu121   # CUDA build
 ```
 
-- `model_v9.ipynb` / `model_v10.ipynb` only need `data/` + `outputs/*.npz` (already present) — run in a few minutes.
-- `model_v7.ipynb` / `model_v8.ipynb` retrain from scratch: ~3–5 h on a consumer GPU (`FAST_SMOKE` flag for a quick check).
+Open `notebooks/model_v10.ipynb` and **Run All** (~5 minutes — it loads the cached member predictions from `outputs/` and performs the final blend; no retraining needed).
 
-All models are trained **only on `data/train.csv`** — no public prediction banks, no external kernels.
+The `outputs/*.npz` caches contain the out-of-fold and test predictions of all member models trained during the competition iterations. They are required to reproduce `submission_local_train_zones_v10.csv`.
