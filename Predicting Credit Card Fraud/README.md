@@ -17,6 +17,8 @@ Each notebook in `notebooks/` is a **fully self-contained training pipeline**: i
 | v1 | `notebooks/model.ipynb` | ~0.949 | Shallow GBDTs + RealMLP/TabM + logit stacker |
 | v2 | `notebooks/model_v2.ipynb` | **0.95078** | + 57 digit/context TE keys, auxiliary velocity/amount models, `LGB_l2t`, `XGB_d1`, SplineGLM |
 | v3 | `notebooks/model_v3.ipynb` | pending | + full-data refit (1.25× iters), GLM-boost (`base_margin`), triple-cross TE, count features, encoder-seed bagging |
+| v4 | `notebooks/model_v4.ipynb` | pending | + LGB/XGB GLM-boost (`init_score`), digit forensics (`d1`/`d2`/`last3`), ~95 TE keys, nested convex + logit stack |
+| v5 | `notebooks/model_v5.ipynb` | pending | + 7 domain ratio/interaction features (`speed_kmh`, `txn_density`, `amt_per_txn`, `card_age_ratio`, `amt_x_mrs`, `vel_x_dist`, `cvv_x_newmerch`) |
 
 Shared components across versions:
 
@@ -25,7 +27,7 @@ Shared components across versions:
 - **Logit-rank stacking** with an OOF-chosen extrapolation candidate.
 - **4-zone floor**: transaction zones with zero frauds in train are forced below all other predictions in the submission.
 
-Reference notebooks from other competitors (used for technique mining only) live in `references/`.
+Reference notebooks from other competitors (used for technique mining only) live in `references/` — **25 notebooks, all training purely on `train.csv`**. Notebooks relying on public OOF/submission files, external datasets, external APIs (H2O), foundation models (FinTabFM) or GPT-2/language-model members were removed.
 
 ---
 
@@ -37,8 +39,10 @@ Reference notebooks from other competitors (used for technique mining only) live
 ├── notebooks/
 │   ├── model.ipynb           # v1 baseline
 │   ├── model_v2.ipynb        # v2 — public LB 0.95078
-│   └── model_v3.ipynb        # v3 — latest iteration
-├── references/               # third-party Kaggle notebooks kept for reference
+│   ├── model_v3.ipynb        # v3
+│   ├── model_v4.ipynb        # v4
+│   └── model_v5.ipynb        # v5 — latest iteration
+├── references/               # 25 pure-train third-party Kaggle notebooks
 ├── submissions/              # generated submission CSVs (gitignored) + metadata.md
 ├── outputs/                  # OOF/test prediction caches (gitignored)
 ├── requirements.txt          # pinned dependencies
@@ -64,6 +68,6 @@ kaggle competitions download -c playground-series-s6e11
 unzip playground-series-s6e11.zip -d data/
 ```
 
-Then open `notebooks/model_v3.ipynb` and **Run All**. Runtime is roughly 1.5–3 hours on a single consumer GPU (fold count and optional members can be reduced via the `FAST_SMOKE`, `TRAIN_AUX`, `TRAIN_GLM`, `TRAIN_TABM` flags in the first code cell).
+Then open `notebooks/model_v5.ipynb` and **Run All**. Runtime is roughly 1.5–3 hours on a single consumer GPU (fold count and optional members can be reduced via the `FAST_SMOKE`, `TRAIN_AUX`, `TRAIN_GLM`, `TRAIN_TABM` flags in the first code cell).
 
-Output: `submissions/submission_local_train_zones_v3.csv` — upload to Kaggle for scoring.
+Output: `submissions/submission_local_train_v5.csv` — upload to Kaggle for scoring.
