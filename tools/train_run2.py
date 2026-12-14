@@ -1,14 +1,13 @@
-"""Member-model training pipeline (extracted from the project notebooks).
+"""Pipeline 2: trains member models and saves predictions to outputs/member_preds_2.npz.
 
-Run from the repository root:  python tools/train_run2.py
-Writes outputs/member_preds_2.npz (+ optional *_smoke.npz) and a submission CSV.
+Run from the repo root: python tools/train_run2.py
 """
 
 import gc
 import time
 
 
-# ================= notebook cell 1 =================
+# --- Imports & config ---
 
 from pathlib import Path
 import gc
@@ -43,13 +42,13 @@ DATA, SUBS, OUTS = ROOT / "data", ROOT / "submissions", ROOT / "outputs"
 SUBS.mkdir(parents=True, exist_ok=True)
 OUTS.mkdir(parents=True, exist_ok=True)
 
-FAST_SMOKE = False          # True: 1 fold, ít iteration — chỉ debug
+FAST_SMOKE = False          # True: 1 fold, few iterations (debug only)
 TRAIN_TABM = True
 TRAIN_AUX = True            # auxiliary models: velocity_score / log1p(amount_usd)
 TRAIN_GLM = True            # SplineGLM member
 TRAIN_GBM = True            # LGB_GBM + XGB_GBM GLM residual boosters (requires TRAIN_GLM)
-USE_REFIT = True            # test predictions từ 1 fit trên 100% train, 1.25x mean best iter
-ENC_SEEDS = 1 if FAST_SMOKE else 3   # encoder-seed bagging cho LGB_l2t
+USE_REFIT = True            # test predictions from 1 full-train fit at 1.25x mean best iter
+ENC_SEEDS = 1 if FAST_SMOKE else 3   # encoder-seed bagging for LGB_l2t
 N_FOLDS = 1 if FAST_SMOKE else 5
 LGB_ROUNDS = 80 if FAST_SMOKE else 1500
 XGB_ROUNDS = 80 if FAST_SMOKE else 1500
@@ -70,7 +69,7 @@ print("FAST_SMOKE", FAST_SMOKE, "| folds", N_FOLDS, "| AUX", TRAIN_AUX, "| GLM",
       "| GBM", TRAIN_GBM, "| REFIT", USE_REFIT, "| ENC_SEEDS", ENC_SEEDS)
 assert (DATA / "train.csv").exists(), "Put Kaggle train.csv in data/"
 
-# ================= notebook cell 3 =================
+# --- Load data ---
 
 train_df = pd.read_csv(DATA / "train.csv")
 test_df = pd.read_csv(DATA / "test.csv")
@@ -123,7 +122,7 @@ def U(v):
 def L(v):
     return logit(np.clip(U(v), 1e-6, 1 - 1e-6))
 
-# ================= notebook cell 5 =================
+# --- Feature engineering ---
 
 from itertools import combinations
 
@@ -133,7 +132,7 @@ TRI_SPECS = list(combinations(TOP6, 3))          # 20 triple crosses
 
 
 def digit_keys(d):
-    """Các key 'cách số được viết' cho 6 cột float."""
+    """Extract digit/format keys for the 6 float columns."""
     out = {}
     for c in FLOAT6:
         x = d[c].astype(float)
@@ -192,7 +191,7 @@ def engineer(df):
 d_tr = engineer(train_df)
 d_te = engineer(test_df)
 
-# count features: tần suất giá trị trên train+test gộp (không dùng label)
+# count features: value frequencies on combined train + test (no labels)
 _both = pd.concat([d_tr[COUNT_COLS], d_te[COUNT_COLS]], ignore_index=True)
 for c in COUNT_COLS:
     _vc = _both[c].value_counts()
@@ -259,7 +258,7 @@ for i, (_, va) in enumerate(skf.split(d_tr, y_all)):
 folds_to_run = list(range(N_FOLDS)) if N_FOLDS < 5 else list(range(5))
 print("feature rows", n_train, n_test, "| TE keys", len(TE_SPECS))
 
-# ================= notebook cell 7 =================
+# --- Fold setup & encoding ---
 
 TREE_BASE = [
     "amount_usd", "hours_since_last_txn", "txn_count_last_24h", "distance_from_home_km",
@@ -359,7 +358,7 @@ def glm_design_fit(dA, teA, auxA):
     small = [c for c in NN_NUM if dA[c].nunique() <= 100]
     oh_s = OneHotEncoder(handle_unknown="ignore", min_frequency=5, sparse_output=True).fit(dA[small])
     sc_a = StandardScaler().fit(auxA)
-    sc_t = StandardScaler().fit(teA)   # te_* đã là log-odds từ fold_te
+    sc_t = StandardScaler().fit(teA)   # te_* are already log-odds from fold_te
 
     def build(d, te, aux):
         z = sc_n.transform(prep_nums(d))
@@ -517,7 +516,7 @@ for fold in folds_to_run:
     test_tree[:, 5] += m5.predict_proba(X_te)[:, 1] / len(folds_to_run)
     ITER["LGB_p3"].append(m5.best_iteration_ or P3_ROUNDS)
 
-    # --- SplineGLM (+ inner-OOF logits cho GLM-boost) ---
+    # --- SplineGLM (+ inner-OOF logits for GLM-boost) ---
     if TRAIN_GLM:
         dA = d_tr.iloc[trn_idx].reset_index(drop=True)
         dB = d_tr.iloc[val_idx].reset_index(drop=True)
@@ -529,7 +528,7 @@ for fold in folds_to_run:
         test_glm[:, 0] += glm.predict_proba(DT)[:, 1] / len(folds_to_run)
 
         if gbm_names:
-            # inner 3-fold OOF logits của GLM trên fold-train (tránh leakage vào init_score)
+            # inner 3-fold OOF logits from GLM on fold-train to avoid leaking into init_score
             za = np.zeros(len(trn_idx), np.float64)
             pos = np.arange(len(trn_idx))
             for a, b in StratifiedKFold(3, shuffle=True, random_state=100 + fold).split(pos, y_trn):
@@ -600,7 +599,7 @@ if TRAIN_GLM:
     for i, name in enumerate(gbm_names):
         print(f"  {name:8s} OOF AUC={roc_auc_score(y_all[_cov], oof_gbm[_cov, i]):.6f}")
 
-# ================= notebook cell 9 =================
+# --- Full-data refit ---
 
 if USE_REFIT:
     t_refit = time.time()
@@ -684,7 +683,7 @@ if USE_REFIT:
     m.fit(Xf_tr, y_full, categorical_feature=CAT_STR)
     test_tree[:, 5] = m.predict_proba(Xf_te)[:, 1]
     print(f"refit LGB_p3  {n_it['LGB_p3']} rounds | {time.time()-t_refit:.0f}s", flush=True)
-    del Xf_tr_cb, Xf_te_cb, Xf_tr, Xf_te, Xf_tr_np, Xf_te_np   # giải phóng ~1GB trước GLM refit
+    del Xf_tr_cb, Xf_te_cb, Xf_tr, Xf_te, Xf_tr_np, Xf_te_np   # free ~1GB before GLM refit
     gc.collect()
 
     # --- refit SplineGLM ---
@@ -704,7 +703,7 @@ if USE_REFIT:
 else:
     print("USE_REFIT=False: test predictions stay as fold averages")
 
-# ================= notebook cell 11 =================
+# --- Neural nets (RealMLP / TabM) ---
 
 oe = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1, encoded_missing_value=-1)
 X_cat_all = (oe.fit_transform(d_tr[NN_CAT].astype(str)).astype(np.int64) + 1)
@@ -873,7 +872,7 @@ cover = np.isin(fold_ids, folds_to_run)
 for i, name in enumerate(nn_names):
     print(f"  {name:8s} OOF AUC={roc_auc_score(y_all[cover], oof_nn[cover, i]):.6f}")
 
-# ================= notebook cell 13 =================
+# --- Blending & evaluation ---
 
 names = tree_names + glm_names + gbm_names + nn_names
 oof_all = np.column_stack([oof_tree, oof_glm, oof_gbm, oof_nn])
@@ -935,7 +934,7 @@ if N_FOLDS == 5:
 print("hill weights:", {names[i]: round(float(test_weights[i]), 3)
                            for i in range(len(names)) if test_weights[i] > 0})
 
-# ================= notebook cell 15 =================
+# --- Save outputs ---
 
 out = SUBS / ("submission_run2_smoke.csv" if FAST_SMOKE else "submission_run2.csv")
 pd.DataFrame({"id": sample["id"], "is_fraud": picked_test}).to_csv(out, index=False, lineterminator="\n")

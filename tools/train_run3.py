@@ -1,14 +1,13 @@
-"""Member-model training pipeline (extracted from the project notebooks).
+"""Pipeline 3: trains member models and saves predictions to outputs/member_preds_3.npz.
 
-Run from the repository root:  python tools/train_run3.py
-Writes outputs/member_preds_3.npz (+ optional *_smoke.npz) and a submission CSV.
+Run from the repo root: python tools/train_run3.py
 """
 
 import gc
 import time
 
 
-# ================= notebook cell 1 =================
+# --- Imports & config ---
 
 from pathlib import Path
 import gc
@@ -41,7 +40,7 @@ DATA, SUBS, OUTS = ROOT / "data", ROOT / "submissions", ROOT / "outputs"
 SUBS.mkdir(parents=True, exist_ok=True)
 OUTS.mkdir(parents=True, exist_ok=True)
 
-FAST_SMOKE = False          # True: 1 fold, ít iteration — chỉ debug
+FAST_SMOKE = False          # True: 1 fold, few iterations (debug only)
 TRAIN_NN = True
 TRAIN_TABM = True
 N_FOLDS_SMOKE = 1
@@ -61,7 +60,7 @@ print("device ", device, torch.cuda.get_device_name(0) if device.type == "cuda" 
 print("FAST_SMOKE", FAST_SMOKE, "| NN", TRAIN_NN, "| TABM", TRAIN_TABM)
 assert (DATA / "train.csv").exists(), "Put Kaggle train.csv in data/"
 
-# ================= notebook cell 3 =================
+# --- Load data & zone masks ---
 
 train_df = pd.read_csv(DATA / "train.csv")
 test_df = pd.read_csv(DATA / "test.csv")
@@ -117,7 +116,7 @@ for f, (_, va) in enumerate(FOLDS):
 cover = fold_ids >= 0
 print("folds to run:", len(FOLDS), "| covered rows:", int(cover.sum()))
 
-# ================= notebook cell 5 =================
+# --- Feature engineering ---
 
 FEATS = [
     "amount_usd", "hours_since_last_txn", "txn_count_last_24h", "distance_from_home_km",
@@ -228,7 +227,7 @@ BASE = np.hstack([full[FLAGS].values.astype(np.float32), ONEHOT])
 BASEC = np.hstack([BASE, (LOGC - LOGC.mean(0)) / (LOGC.std(0) + 1e-6)])
 del full, RAW
 
-# ================= notebook cell 7 =================
+# --- Target encoding & fold views ---
 
 def te_rate(k, t, ncat, prior, smooth):
     s = np.bincount(k, weights=t, minlength=ncat)
@@ -307,7 +306,7 @@ for f, (a, b) in list(enumerate(FOLDS)) + [("all", ALL)]:
 for n in glm_names:
     finish(n, oof_g[n], pred_g[n], refit_g[n])
 
-# ================= notebook cell 9 =================
+# --- GLM & GLM-boost ---
 
 LGB = dict(n_estimators=LGB_ROUNDS, learning_rate=0.03, num_leaves=4,
            min_child_samples=100, subsample=0.8, subsample_freq=1, colsample_bytree=0.5,
@@ -379,7 +378,7 @@ run_member("lgb_te20", "lgb", use_enc=True)
 run_member("xgb_te20", "xgb", use_enc=True)
 run_member("lgb_raw", "lgb", use_enc=False, extra_kcnt=False)
 
-# ================= notebook cell 11 =================
+# --- GBDT training ---
 
 def boost_fit(kind, Xa, ya, za, n_trees=None, Xb=None, yb=None, zb=None):
     if kind == "lgb":
@@ -442,7 +441,7 @@ boost_from_glm("glm_boost_xgb", "xgb", view="joint", glm="glm_te20")
 boost_from_glm("glm_boost_c", "lgb", view="joint", glm="glm_cnt")
 boost_from_glm("glm_boost_raw", "lgb", view="raw", glm="glm_cnt")
 
-# ================= notebook cell 13 =================
+# --- Neural nets (RealMLP / TabM) ---
 
 NN_NUM_COLS = NUMS + FLAGS
 NN_BASE_TR = train_df[NN_NUM_COLS].to_numpy(np.float32)
@@ -606,7 +605,7 @@ if TRAIN_NN:
         PRED[n] = rankdata(pred_nn[n]) / n_test
         print(f"  {n:8s} OOF AUC={roc_auc_score(y_all[cover], oof_nn[n][cover]):.6f}")
 
-# ================= notebook cell 15 =================
+# --- Blending & post-processing ---
 
 names = list(OOF.keys())
 print("members:", names)
@@ -677,7 +676,7 @@ print(f"picked={best} | OOF+Zr AUC={roc_auc_score(y_cov, oof_z):.6f}")
 assert tst_z[zones_te].max() < tst_z[~zones_te].min()
 print("zone sep OK", float(tst_z[zones_te].max()), "<", float(tst_z[~zones_te].min()))
 
-# ================= notebook cell 16 =================
+# --- Save outputs ---
 
 out = SUBS / ("submission_run3_smoke.csv" if FAST_SMOKE else "submission_run3.csv")
 pd.DataFrame({"id": sample["id"], "is_fraud": (rankdata(tst_z) - 0.5) / n_test}).to_csv(
