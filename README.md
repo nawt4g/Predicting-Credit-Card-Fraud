@@ -1,72 +1,66 @@
-# Dự đoán Gian lận Thẻ tín dụng (Kaggle Playground S6E11)
+# Dự đoán gian lận thẻ tín dụng
 
-[![Kaggle Competition](https://img.shields.io/badge/Kaggle-Playground%20S6E11-blue)](https://www.kaggle.com/competitions/playground-series-s6e11)
-[![Metric](https://img.shields.io/badge/Metric-ROC--AUC-orange)]()
-[![Private LB](https://img.shields.io/badge/Private%20LB-0.94836-success)]()
+Lời giải cho cuộc thi Kaggle Playground Series S6E11, bài toán phân loại giao dịch gian lận. Tập dữ liệu có khoảng 700.000 dòng huấn luyện, 300.000 dòng kiểm tra và tỷ lệ giao dịch gian lận khoảng 1,7%. Chỉ số đánh giá là **ROC-AUC**.
 
-<details>
-<summary><b>🇬🇧 English</b></summary>
+Kết quả của tệp nộp cuối cùng (`submissions/submission_final.csv`): **Private LB 0.94836**, **Public LB 0.95140**.
 
-Solution for the Kaggle Playground Series S6E11 binary classification task (~700k train rows, ~300k test rows, ~1.7% fraud rate), evaluated by **ROC-AUC**.
+## Tổng quan phương pháp
 
-Final submission (`submissions/submission_final.csv`): **Private LB 0.94836** / **Public LB 0.95140**.
+Thay vì phụ thuộc vào một mô hình duy nhất, dự án huấn luyện nhiều mô hình trên bốn pipeline, sau đó kết hợp dự đoán theo thứ hạng. Bước hậu xử lý cuối cùng sử dụng các vùng không ghi nhận gian lận trong tập huấn luyện.
 
-## Approach
+### 1. Tập mô hình và kết hợp vòng một
 
-Instead of relying on a single large model, we trained a diverse pool of models across four pipeline scripts (`tools/train_run1.py` to `tools/train_run4.py`), blended them in rank space, and applied a simple post-processing rule on zero-fraud regions.
+- Nạp 46 mảng dự đoán OOF và test từ `outputs/member_preds_*.npz`. Sau khi loại các mảng dự đoán trùng khớp, còn **33 mô hình khác biệt**:
+  - **GBDT:** LightGBM, XGBoost và CatBoost với độ sâu, seed và tập đặc trưng khác nhau.
+  - **Mô hình tuyến tính/GLM:** SplineGLM và hồi quy logistic trên đặc trưng mã hóa mục tiêu, đặc trưng tần suất.
+  - **GLM-boost:** cây nông học tiếp phần sai lệch còn lại từ mô hình logistic, dùng `init_score` hoặc `base_margin`.
+  - **Mạng nơ-ron:** RealMLP và TabM, có embedding tuần hoàn cho các biến số liên tục.
+- Chuyển dự đoán thành thứ hạng chuẩn hóa, sau đó dùng thuật toán Caruana hill-climbing trên dự đoán OOF để tìm trọng số kết hợp vòng một.
 
-### 1. Member pool & Stage-1 blend
+### 2. Kết hợp vòng hai
 
-- We load 46 OOF/test prediction arrays from `outputs/member_preds_*.npz` and drop exact duplicates, leaving **33 unique models**:
-  - GBDTs: LightGBM, XGBoost, CatBoost (varying depths, seeds, and feature views)
-  - Linear / GLM: SplineGLM and logistic regression on target-encoded + count features
-  - GLM-boost: shallow trees trained on the residuals of logistic models using `init_score` / `base_margin`
-  - Neural nets: RealMLP and TabM with periodic numerical embeddings
-- We convert each model's predictions to normalized ranks and run Caruana hill-climbing on OOF to get the Stage-1 weights.
+Kết hợp dự đoán của vòng một với các dự đoán tổng hợp từ những pipeline trước đó. Hill-climbing trên OOF chọn trọng số cho từng nguồn dự đoán.
 
-### 2. Stage-2 blend
+### 3. Hậu xử lý vùng không có gian lận
 
-The Stage-1 member blend is combined with three other final-level predictions (an earlier ensemble and two extended pipelines) using a second hill-climb, which settles on `{pipeline_A: 0.333, member_blend: 0.667}`.
+Phân tích tập huấn luyện cho thấy có những vùng đặc trưng không ghi nhận giao dịch gian lận, chủ yếu khi `merchant_risk_score` và `velocity_score` thấp, đồng thời không có các dấu hiệu rủi ro như VPN, giao dịch quốc tế, nhập lại CVV hay tranh chấp trước đó. Các dự đoán test thuộc những vùng này được đưa xuống dưới các dự đoán còn lại, trong khi thứ tự tương đối bên trong từng nhóm được giữ nguyên.
 
-### 3. Zero-fraud zone post-processing
+## Tạo đặc trưng
 
-Looking at the training set, there are specific regions with 0 fraud cases (very low `merchant_risk_score` and `velocity_score`, with no risk flags like VPN, foreign transaction, CVV retries, or prior disputes). In post-processing, we push test predictions falling into these zones below all other rows while keeping their relative order intact.
+- **Mã hóa mục tiêu (target encoding):** tính bên trong các fold, có làm trơn để hạn chế rò rỉ nhãn.
+- **Tách chữ số và thành phần số:** tạo đặc trưng từ phần nguyên, phần thập phân/cent và chữ số đầu của số tiền hoặc điểm rủi ro.
+- **Đặc trưng tương tác:** tạo các khóa từ cặp biến ứng viên; dùng kiểm định G-test để chọn tương tác có thông tin bổ sung.
+- **Đặc trưng tần suất (KCNT/CNT):** đếm số lần xuất hiện của giá trị trên train và test gộp, không sử dụng nhãn.
+- **Embedding cho mạng nơ-ron:** biểu diễn biến liên tục bằng periodic embedding và biến phân loại nhiều giá trị bằng embedding trong RealMLP và TabM.
 
-## Feature Engineering
-
-- **Per-value target encoding**: computed inside inner folds with smoothing to avoid target leakage.
-- **Digit-level / numeric breakdown**: splitting amounts and risk scores into integer parts, decimals/cents, and leading digits before target encoding.
-- **Interaction keys**: candidate column pairs filtered by G-test so we only keep non-additive interactions.
-- **Frequency / count features (KCNT / CNT)**: value counts computed across combined train + test (labels unused).
-- **Neural embeddings**: periodic embeddings for continuous features and embeddings for high-cardinality categoricals in RealMLP and TabM.
-
-## Project Structure
+## Cấu trúc dự án
 
 ```text
 .
-├── data/                        # train.csv, test.csv, sample_submission.csv (gitignored)
+├── data/                        # Dữ liệu Kaggle: train.csv, test.csv, sample_submission.csv
 ├── notebooks/
-│   └── model.ipynb              # runs blending + post-processing (or triggers full retrain)
+│   └── model.ipynb              # Kết hợp dự đoán, hậu xử lý và tạo tệp nộp
 ├── tools/
-│   ├── train_run1.py            # pipeline 1: GBDT + SplineGLM + GLM-boost + NN (10 members)
-│   ├── train_run2.py            # pipeline 2: GBDT + GLM-seeded trees + NN (11 members)
-│   ├── train_run3.py            # pipeline 3: TE stack + GLM-boost + NN (11 members)
-│   └── train_run4.py            # pipeline 4: extended TE stack + CatBoost + NN (14 members)
-├── outputs/                     # cached OOF/test .npz files (gitignored)
+│   ├── train_run1.py            # GBDT, SplineGLM, GLM-boost và RealMLP/TabM (10 mô hình)
+│   ├── train_run2.py            # GBDT, cây khởi tạo từ GLM và mạng nơ-ron (11 mô hình)
+│   ├── train_run3.py            # Target encoding, GLM-boost và mạng nơ-ron (11 mô hình)
+│   └── train_run4.py            # Target encoding mở rộng, CatBoost và mạng nơ-ron (14 mô hình)
+├── outputs/                     # Cache dự đoán OOF/test dạng .npz
 │   ├── member_preds_1.npz
 │   ├── member_preds_2.npz
 │   ├── member_preds_3.npz
 │   └── member_preds_4.npz
 ├── submissions/
-│   ├── metadata.md              # submission notes and CV/LB scores
-│   └── submission_final.csv     # final submission (Private LB 0.94836)
+│   └── submission_final.csv     # Tệp dự đoán cuối cùng
 ├── requirements.txt
 └── README.md
 ```
 
-## How to Run
+Thư mục `data/` và `outputs/` được Git bỏ qua. Cần tự cung cấp dữ liệu Kaggle và tạo lại cache dự đoán khi chạy huấn luyện.
 
-Set up the environment:
+## Cài đặt và chạy
+
+Tạo môi trường Python và cài các thư viện:
 
 ```bash
 python -m venv .venv
@@ -74,111 +68,21 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Put `train.csv`, `test.csv`, and `sample_submission.csv` from Kaggle into `data/`.
+Đặt `train.csv`, `test.csv` và `sample_submission.csv` vào thư mục `data/`.
 
-### Option A: Blend only (~5 min)
+### Chỉ kết hợp dự đoán (khoảng 5 phút)
 
-If `outputs/member_preds_1.npz` through `member_preds_4.npz` are already present, open `notebooks/model.ipynb` and **Run All**. It will load the cached predictions, run both blend stages, apply the zone floor, and write `submissions/submission_final.csv`.
+Nếu đã có đủ các cache `outputs/member_preds_1.npz` đến `outputs/member_preds_4.npz`, mở `notebooks/model.ipynb` và chọn **Run All**. Notebook sẽ nạp dự đoán, thực hiện hai vòng kết hợp, hậu xử lý vùng không có gian lận và ghi `submissions/submission_final.csv`.
 
-### Option B: Full retrain from scratch (~12-15 hours on GPU)
+### Huấn luyện lại từ đầu (khoảng 12–15 giờ trên GPU)
 
-If any `member_preds_*.npz` file is missing, `notebooks/model.ipynb` will automatically run the corresponding `tools/train_run*.py` script. Existing caches are skipped, so you can resume if interrupted. You can also run each script manually from the repo root:
-
-```bash
-python tools/train_run1.py   # ~3h
-python tools/train_run2.py   # ~3h
-python tools/train_run3.py   # ~4h
-python tools/train_run4.py   # ~4-5h
-```
-
-All models are trained only on `data/train.csv` with no external datasets or public predictions.
-
-</details>
-
----
-
-Bài giải cho cuộc thi Kaggle Playground Series S6E11: bài toán phân loại nhị phân phát hiện giao dịch gian lận (~700k dòng train, ~300k dòng test, tỷ lệ fraud khoảng 1.7%), chấm điểm theo **ROC-AUC**.
-
-Kết quả nộp cuối cùng (`submissions/submission_final.csv`): **Private LB 0.94836** / **Public LB 0.95140**.
-
-## Hướng tiếp cận
-
-Thay vì dùng một model đơn lẻ, tụi mình train nhiều họ model khác nhau qua 4 script (`tools/train_run1.py` đến `tools/train_run4.py`), sau đó blend theo thứ hạng (rank) và xử lý thêm hậu kỳ cho các vùng không có fraud.
-
-### 1. Tập model thành phần & Blend vòng 1
-
-- Đọc 46 mảng dự đoán OOF/test từ `outputs/member_preds_*.npz` và loại bỏ các mảng trùng nhau, còn lại **33 model riêng biệt**:
-  - GBDT: LightGBM, XGBoost, CatBoost (thay đổi độ sâu, seed và tập feature)
-  - Tuyến tính / GLM: SplineGLM và logistic regression trên các feature target-encoded + tần suất
-  - GLM-boost: các cây nông học phần dư của model logistic thông qua `init_score` / `base_margin`
-  - Neural net: RealMLP và TabM dùng periodic numerical embeddings
-- Chuyển dự đoán của từng model sang rank chuẩn hóa rồi chạy Caruana hill-climbing trên OOF để tìm trọng số cho vòng 1.
-
-### 2. Blend vòng 2
-
-Lấy kết quả blend vòng 1 kết hợp với 3 dự đoán tổng hợp khác (một bản ensemble trước đó và hai pipeline mở rộng) bằng hill-climbing lần hai, thu được bộ trọng số `{pipeline_A: 0.333, member_blend: 0.667}`.
-
-### 3. Hậu kỳ cho vùng 0-fraud
-
-Khi phân tích tập train, có một số vùng giao dịch hoàn toàn không xuất hiện fraud (`merchant_risk_score` và `velocity_score` rất thấp, đồng thời không dính cờ rủi ro nào như VPN, giao dịch nước ngoài, nhập sai CVV hay tranh chấp trước đó). Ở bước hậu kỳ, toàn bộ mẫu test rơi vào các vùng này được đẩy xuống thấp hơn phần còn lại nhưng vẫn giữ nguyên thứ tự tương đối bên trong.
-
-## Xử lý đặc trưng (Feature Engineering)
-
-- **Target encoding theo từng giá trị**: tính trong các inner fold kèm smoothing để tránh rò rỉ dữ liệu.
-- **Tách chữ số / thành phần số**: tách số tiền và điểm rủi ro thành phần nguyên, phần thập phân/cent và các chữ số đầu trước khi target encode.
-- **Cặp feature tương tác**: chọn lọc các cặp cột tiềm năng bằng kiểm định G-test để chỉ giữ lại những tương tác phi tuyến thực sự có ích.
-- **Feature đếm tần suất (KCNT / CNT)**: đếm số lần xuất hiện của giá trị trên tập train + test gộp chung (không đụng tới nhãn).
-- **Neural embeddings**: dùng periodic embeddings cho biến liên tục và embedding cho biến phân loại nhiều giá trị trong RealMLP và TabM.
-
-## Cấu trúc thư mục
-
-```text
-.
-├── data/                        # train.csv, test.csv, sample_submission.csv (được gitignore)
-├── notebooks/
-│   └── model.ipynb              # chạy blend + hậu kỳ (hoặc tự động train lại nếu thiếu cache)
-├── tools/
-│   ├── train_run1.py            # pipeline 1: GBDT + SplineGLM + GLM-boost + NN (10 model)
-│   ├── train_run2.py            # pipeline 2: GBDT + cây khởi tạo từ GLM + NN (11 model)
-│   ├── train_run3.py            # pipeline 3: TE stack + GLM-boost + NN (11 model)
-│   └── train_run4.py            # pipeline 4: TE stack mở rộng + CatBoost + NN (14 model)
-├── outputs/                     # file .npz lưu dự đoán OOF/test (được gitignore)
-│   ├── member_preds_1.npz
-│   ├── member_preds_2.npz
-│   ├── member_preds_3.npz
-│   └── member_preds_4.npz
-├── submissions/
-│   ├── metadata.md              # ghi chú submission và điểm CV/LB
-│   └── submission_final.csv     # file nộp cuối cùng (Private LB 0.94836)
-├── requirements.txt
-└── README.md
-```
-
-## Cách chạy
-
-Cài đặt môi trường:
+Khi thiếu cache, notebook tự chạy script tương ứng trong `tools/`. Cache đã có sẽ được giữ lại để có thể tiếp tục sau khi quá trình bị gián đoạn. Có thể chạy riêng từng pipeline từ thư mục gốc dự án:
 
 ```bash
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+python tools/train_run1.py   # khoảng 3 giờ
+python tools/train_run2.py   # khoảng 3 giờ
+python tools/train_run3.py   # khoảng 4 giờ
+python tools/train_run4.py   # khoảng 4–5 giờ
 ```
 
-Tải `train.csv`, `test.csv`, `sample_submission.csv` từ Kaggle và bỏ vào thư mục `data/`.
-
-### Cách 1: Chỉ chạy blend (~5 phút)
-
-Nếu đã có sẵn các file `outputs/member_preds_1.npz` đến `member_preds_4.npz`, mở `notebooks/model.ipynb` và chọn **Run All**. Notebook sẽ đọc cache, chạy cả hai vòng blend, áp dụng hậu kỳ vùng 0-fraud và xuất ra `submissions/submission_final.csv`.
-
-### Cách 2: Train lại từ đầu (~12-15 giờ trên GPU)
-
-Nếu thiếu file `member_preds_*.npz` nào, `notebooks/model.ipynb` sẽ tự động gọi script `tools/train_run*.py` tương ứng để tạo lại. Các cache đã có sẵn sẽ được bỏ qua nên nếu bị ngắt giữa chừng vẫn chạy tiếp được. Bạn cũng có thể chạy lẻ từng script từ thư mục gốc:
-
-```bash
-python tools/train_run1.py   # ~3 giờ
-python tools/train_run2.py   # ~3 giờ
-python tools/train_run3.py   # ~4 giờ
-python tools/train_run4.py   # ~4-5 giờ
-```
-
-Tất cả model đều chỉ train trên `data/train.csv`, không sử dụng dữ liệu ngoài hay file dự đoán công khai.
+Các mô hình chỉ được huấn luyện trên `data/train.csv`; không sử dụng dữ liệu ngoài hoặc dự đoán công khai.

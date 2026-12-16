@@ -1,13 +1,14 @@
-"""Pipeline 2: trains member models and saves predictions to outputs/member_preds_2.npz.
+"""Pipeline 2: huấn luyện các mô hình thành phần và lưu dự đoán vào outputs/member_preds_2.npz.
 
-Run from the repo root: python tools/train_run2.py
+Chạy từ thư mục gốc dự án: python tools/train_run2.py
 """
+
 
 import gc
 import time
 
 
-# --- Imports & config ---
+# --- Khai báo thư viện và cấu hình ---
 
 from pathlib import Path
 import gc
@@ -42,13 +43,13 @@ DATA, SUBS, OUTS = ROOT / "data", ROOT / "submissions", ROOT / "outputs"
 SUBS.mkdir(parents=True, exist_ok=True)
 OUTS.mkdir(parents=True, exist_ok=True)
 
-FAST_SMOKE = False          # True: 1 fold, few iterations (debug only)
+FAST_SMOKE = False          # True: chạy 1 fold với ít vòng lặp để kiểm tra nhanh
 TRAIN_TABM = True
-TRAIN_AUX = True            # auxiliary models: velocity_score / log1p(amount_usd)
-TRAIN_GLM = True            # SplineGLM member
-TRAIN_GBM = True            # LGB_GBM + XGB_GBM GLM residual boosters (requires TRAIN_GLM)
-USE_REFIT = True            # test predictions from 1 full-train fit at 1.25x mean best iter
-ENC_SEEDS = 1 if FAST_SMOKE else 3   # encoder-seed bagging for LGB_l2t
+TRAIN_AUX = True            # huấn luyện mô hình phụ cho velocity_score và log1p(amount_usd)
+TRAIN_GLM = True            # huấn luyện mô hình thành phần SplineGLM
+TRAIN_GBM = True            # LGB_GBM và XGB_GBM học phần sai lệch của GLM (cần bật TRAIN_GLM)
+USE_REFIT = True            # dự đoán test bằng mô hình fit toàn bộ train với 1,25 lần số vòng tốt nhất trung bình
+ENC_SEEDS = 1 if FAST_SMOKE else 3   # kết hợp nhiều seed mã hóa cho LGB_l2t
 N_FOLDS = 1 if FAST_SMOKE else 5
 LGB_ROUNDS = 80 if FAST_SMOKE else 1500
 XGB_ROUNDS = 80 if FAST_SMOKE else 1500
@@ -69,7 +70,7 @@ print("FAST_SMOKE", FAST_SMOKE, "| folds", N_FOLDS, "| AUX", TRAIN_AUX, "| GLM",
       "| GBM", TRAIN_GBM, "| REFIT", USE_REFIT, "| ENC_SEEDS", ENC_SEEDS)
 assert (DATA / "train.csv").exists(), "Put Kaggle train.csv in data/"
 
-# --- Load data ---
+# --- Nạp dữ liệu huấn luyện, kiểm tra và tệp mẫu ---
 
 train_df = pd.read_csv(DATA / "train.csv")
 test_df = pd.read_csv(DATA / "test.csv")
@@ -122,13 +123,13 @@ def U(v):
 def L(v):
     return logit(np.clip(U(v), 1e-6, 1 - 1e-6))
 
-# --- Feature engineering ---
+# --- Tạo đặc trưng phục vụ các mô hình ---
 
 from itertools import combinations
 
 TOP6 = ["cvv_retry_count", "ip_country_mismatch", "is_foreign_transaction",
         "is_new_merchant", "billing_shipping_mismatch", "auth_method"]
-TRI_SPECS = list(combinations(TOP6, 3))          # 20 triple crosses
+TRI_SPECS = list(combinations(TOP6, 3))          # 20 tổ hợp tương tác ba biến
 
 
 def digit_keys(d):
@@ -191,7 +192,7 @@ def engineer(df):
 d_tr = engineer(train_df)
 d_te = engineer(test_df)
 
-# count features: value frequencies on combined train + test (no labels)
+# Đặc trưng tần suất: đếm giá trị trên train và test gộp, không dùng nhãn.
 _both = pd.concat([d_tr[COUNT_COLS], d_te[COUNT_COLS]], ignore_index=True)
 for c in COUNT_COLS:
     _vc = _both[c].value_counts()
@@ -258,7 +259,7 @@ for i, (_, va) in enumerate(skf.split(d_tr, y_all)):
 folds_to_run = list(range(N_FOLDS)) if N_FOLDS < 5 else list(range(5))
 print("feature rows", n_train, n_test, "| TE keys", len(TE_SPECS))
 
-# --- Fold setup & encoding ---
+# --- Chia fold và mã hóa đặc trưng ---
 
 TREE_BASE = [
     "amount_usd", "hours_since_last_txn", "txn_count_last_24h", "distance_from_home_km",
@@ -358,7 +359,7 @@ def glm_design_fit(dA, teA, auxA):
     small = [c for c in NN_NUM if dA[c].nunique() <= 100]
     oh_s = OneHotEncoder(handle_unknown="ignore", min_frequency=5, sparse_output=True).fit(dA[small])
     sc_a = StandardScaler().fit(auxA)
-    sc_t = StandardScaler().fit(teA)   # te_* are already log-odds from fold_te
+    sc_t = StandardScaler().fit(teA)   # te_* đã là log-odds từ fold_te
 
     def build(d, te, aux):
         z = sc_n.transform(prep_nums(d))
@@ -386,7 +387,7 @@ oof_glm = np.zeros((n_train, len(glm_names)), np.float32)
 test_glm = np.zeros((n_test, len(glm_names)), np.float64)
 oof_gbm = np.zeros((n_train, len(gbm_names)), np.float32)
 test_gbm = np.zeros((n_test, len(gbm_names)), np.float64)
-ITER = {n: [] for n in tree_names}      # best iterations per fold -> full refit
+ITER = {n: [] for n in tree_names}      # lưu số vòng tốt nhất từng fold để huấn luyện lại
 t0 = time.time()
 for fold in folds_to_run:
     trn_idx = np.where(fold_ids != fold)[0]
@@ -408,7 +409,7 @@ for fold in folds_to_run:
     X_tr_np, X_va_np, X_te_np = to_xgb(X_tr), to_xgb(X_va), to_xgb(X_te)
     xgb_device = "cuda" if device.type == "cuda" else "cpu"
 
-    # --- member 0: LightGBM 3 leaves ---
+    # --- Mô hình 0: LightGBM với 3 lá ---
     m0 = lgb.LGBMClassifier(
         n_estimators=LGB_ROUNDS, num_leaves=3, max_depth=2, learning_rate=0.05,
         subsample=0.8, colsample_bytree=0.6, min_child_samples=200, max_bin=1024,
@@ -420,7 +421,7 @@ for fold in folds_to_run:
     test_tree[:, 0] += m0.predict_proba(X_te)[:, 1] / len(folds_to_run)
     ITER["LGB_l3"].append(m0.best_iteration_ or LGB_ROUNDS)
 
-    # --- member 1: XGBoost depth 2 ---
+    # --- Mô hình 1: XGBoost độ sâu 2 ---
     m1 = xgb.XGBClassifier(
         n_estimators=XGB_ROUNDS, max_depth=2, learning_rate=0.04, max_bin=1024,
         subsample=0.8, colsample_bytree=0.7, min_child_weight=50,
@@ -434,7 +435,7 @@ for fold in folds_to_run:
     test_tree[:, 1] += m1.predict_proba(X_te_np)[:, 1] / len(folds_to_run)
     ITER["XGB_d2"].append(m1.best_iteration + 1)
 
-    # --- member 2: LightGBM 2 leaves tuned, bag ENC_SEEDS encoder seeds ---
+    # --- Mô hình 2: LightGBM tinh chỉnh, kết hợp nhiều seed mã hóa ---
     oof_l2 = np.zeros(len(val_idx), np.float32)
     tst_l2 = np.zeros(n_test, np.float64)
     it_l2 = 0.0
@@ -466,7 +467,7 @@ for fold in folds_to_run:
     test_tree[:, 2] += tst_l2 / len(folds_to_run)
     ITER["LGB_l2t"].append(it_l2)
 
-    # --- member 3: XGBoost depth 1 additive ---
+    # --- Mô hình 3: XGBoost độ sâu 1, mô hình hóa hiệu ứng cộng ---
     m3 = xgb.XGBClassifier(
         n_estimators=D1_ROUNDS, max_depth=1, learning_rate=0.08, max_bin=256,
         subsample=0.8, colsample_bytree=0.5, min_child_weight=20,
@@ -479,7 +480,7 @@ for fold in folds_to_run:
     test_tree[:, 3] += m3.predict_proba(X_te_np)[:, 1] / len(folds_to_run)
     ITER["XGB_d1"].append(m3.best_iteration + 1)
 
-    # --- member 4: CatBoost depth 4 ---
+    # --- Mô hình 4: CatBoost độ sâu 4 ---
     X_tr_cb = X_tr.copy()
     X_va_cb = X_va.copy()
     X_te_cb = X_te.copy()
@@ -503,7 +504,7 @@ for fold in folds_to_run:
         ITER["CB_d4"].append(CB_ROUNDS)
     del X_tr_cb, X_va_cb, X_te_cb
 
-    # --- member 5: LightGBM 4 leaves, Part-3/public recipe (max_bin=255) ---
+    # --- Mô hình 5: LightGBM 4 lá với max_bin=255 ---
     m5 = lgb.LGBMClassifier(
         n_estimators=P3_ROUNDS, num_leaves=4, learning_rate=0.03,
         min_child_samples=100, max_bin=255, subsample=0.8, subsample_freq=1,
@@ -516,7 +517,7 @@ for fold in folds_to_run:
     test_tree[:, 5] += m5.predict_proba(X_te)[:, 1] / len(folds_to_run)
     ITER["LGB_p3"].append(m5.best_iteration_ or P3_ROUNDS)
 
-    # --- SplineGLM (+ inner-OOF logits for GLM-boost) ---
+    # --- SplineGLM và logit OOF bên trong làm điểm khởi tạo cho GLM-boost ---
     if TRAIN_GLM:
         dA = d_tr.iloc[trn_idx].reset_index(drop=True)
         dB = d_tr.iloc[val_idx].reset_index(drop=True)
@@ -528,7 +529,7 @@ for fold in folds_to_run:
         test_glm[:, 0] += glm.predict_proba(DT)[:, 1] / len(folds_to_run)
 
         if gbm_names:
-            # inner 3-fold OOF logits from GLM on fold-train to avoid leaking into init_score
+            # Tạo logit OOF bằng 3 fold bên trong phần train để tránh rò rỉ vào init_score.
             za = np.zeros(len(trn_idx), np.float64)
             pos = np.arange(len(trn_idx))
             for a, b in StratifiedKFold(3, shuffle=True, random_state=100 + fold).split(pos, y_trn):
@@ -599,7 +600,7 @@ if TRAIN_GLM:
     for i, name in enumerate(gbm_names):
         print(f"  {name:8s} OOF AUC={roc_auc_score(y_all[_cov], oof_gbm[_cov, i]):.6f}")
 
-# --- Full-data refit ---
+# --- Huấn luyện lại trên toàn bộ dữ liệu để dự đoán test ---
 
 if USE_REFIT:
     t_refit = time.time()
@@ -616,7 +617,7 @@ if USE_REFIT:
     Xf_tr_np, Xf_te_np = to_xgb(Xf_tr), to_xgb(Xf_te)
     y_full = y_all
 
-    # --- refit 5 tree members ---
+    # --- Huấn luyện lại 5 mô hình cây trên toàn bộ tập train ---
     n_it = {n: int(round(np.mean(ITER[n]) * REFIT_MULT)) for n in tree_names if ITER.get(n)}
     print("refit rounds:", n_it)
 
@@ -683,10 +684,10 @@ if USE_REFIT:
     m.fit(Xf_tr, y_full, categorical_feature=CAT_STR)
     test_tree[:, 5] = m.predict_proba(Xf_te)[:, 1]
     print(f"refit LGB_p3  {n_it['LGB_p3']} rounds | {time.time()-t_refit:.0f}s", flush=True)
-    del Xf_tr_cb, Xf_te_cb, Xf_tr, Xf_te, Xf_tr_np, Xf_te_np   # free ~1GB before GLM refit
+    del Xf_tr_cb, Xf_te_cb, Xf_tr, Xf_te, Xf_tr_np, Xf_te_np   # giải phóng khoảng 1 GB bộ nhớ trước khi fit lại GLM
     gc.collect()
 
-    # --- refit SplineGLM ---
+    # --- Huấn luyện lại SplineGLM trên toàn bộ tập train ---
     if TRAIN_GLM:
         d_full = d_tr.reset_index(drop=True)
         build_f = glm_design_fit(d_full, te_ftr, aux_ftr)
@@ -703,7 +704,7 @@ if USE_REFIT:
 else:
     print("USE_REFIT=False: test predictions stay as fold averages")
 
-# --- Neural nets (RealMLP / TabM) ---
+# --- Huấn luyện mạng nơ-ron RealMLP và TabM ---
 
 oe = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1, encoded_missing_value=-1)
 X_cat_all = (oe.fit_transform(d_tr[NN_CAT].astype(str)).astype(np.int64) + 1)
@@ -872,7 +873,7 @@ cover = np.isin(fold_ids, folds_to_run)
 for i, name in enumerate(nn_names):
     print(f"  {name:8s} OOF AUC={roc_auc_score(y_all[cover], oof_nn[cover, i]):.6f}")
 
-# --- Blending & evaluation ---
+# --- Kết hợp dự đoán và đánh giá bằng OOF ---
 
 names = tree_names + glm_names + gbm_names + nn_names
 oof_all = np.column_stack([oof_tree, oof_glm, oof_gbm, oof_nn])
@@ -934,7 +935,7 @@ if N_FOLDS == 5:
 print("hill weights:", {names[i]: round(float(test_weights[i]), 3)
                            for i in range(len(names)) if test_weights[i] > 0})
 
-# --- Save outputs ---
+# --- Lưu dự đoán OOF, test và tệp nộp ---
 
 out = SUBS / ("submission_run2_smoke.csv" if FAST_SMOKE else "submission_run2.csv")
 pd.DataFrame({"id": sample["id"], "is_fraud": picked_test}).to_csv(out, index=False, lineterminator="\n")

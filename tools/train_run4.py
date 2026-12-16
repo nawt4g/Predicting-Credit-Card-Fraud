@@ -1,13 +1,14 @@
-"""Pipeline 4: trains member models and saves predictions to outputs/member_preds_4.npz.
+"""Pipeline 4: huấn luyện các mô hình thành phần và lưu dự đoán vào outputs/member_preds_4.npz.
 
-Run from the repo root: python tools/train_run4.py
+Chạy từ thư mục gốc dự án: python tools/train_run4.py
 """
+
 
 import gc
 import time
 
 
-# --- Imports & config ---
+# --- Khai báo thư viện và cấu hình ---
 
 from pathlib import Path
 import gc
@@ -41,7 +42,7 @@ DATA, SUBS, OUTS = ROOT / "data", ROOT / "submissions", ROOT / "outputs"
 SUBS.mkdir(parents=True, exist_ok=True)
 OUTS.mkdir(parents=True, exist_ok=True)
 
-FAST_SMOKE = False          # True: 1 fold, few iterations (debug only)
+FAST_SMOKE = False          # True: chạy 1 fold với ít vòng lặp để kiểm tra nhanh
 TRAIN_NN = True
 TRAIN_TABM = True
 N_FOLDS_SMOKE = 1
@@ -61,7 +62,7 @@ print("device ", device, torch.cuda.get_device_name(0) if device.type == "cuda" 
 print("FAST_SMOKE", FAST_SMOKE, "| NN", TRAIN_NN, "| TABM", TRAIN_TABM)
 assert (DATA / "train.csv").exists(), "Put Kaggle train.csv in data/"
 
-# --- Load data & zone masks ---
+# --- Nạp dữ liệu và xác định vùng không ghi nhận gian lận ---
 
 train_df = pd.read_csv(DATA / "train.csv")
 test_df = pd.read_csv(DATA / "test.csv")
@@ -117,7 +118,7 @@ for f, (_, va) in enumerate(FOLDS):
 cover = fold_ids >= 0
 print("folds to run:", len(FOLDS), "| covered rows:", int(cover.sum()))
 
-# --- Feature engineering ---
+# --- Tạo đặc trưng phục vụ các mô hình ---
 
 FEATS = [
     "amount_usd", "hours_since_last_txn", "txn_count_last_24h", "distance_from_home_km",
@@ -166,7 +167,7 @@ RAWV = RAW.values.astype(np.float32)
 CAT_IDX = [list(RAW.columns).index(c) for c in CATS]
 print(f"{len(KNAMES)} TE keys, {RAW.shape[1]} raw cols")
 
-# --- joint keys: candidate pairs, G-test keeps the non-additive ones ---
+# --- Tạo khóa tương tác; dùng G-test chọn các cặp biến bổ sung thông tin ---
 JOINT = [("j_category_risk", ("merchant_category", "merchant_risk_score")),
          ("j_foreign_ip", ("is_foreign_transaction", "ip_country_mismatch")),
          ("j_category_amount", ("merchant_category", "q:amount_usd")),
@@ -238,7 +239,7 @@ BASE = np.hstack([full[FLAGS].values.astype(np.float32), ONEHOT])
 BASEC = np.hstack([BASE, (LOGC - LOGC.mean(0)) / (LOGC.std(0) + 1e-6)])
 del full, RAW
 
-# --- Target encoding & fold views ---
+# --- Mã hóa mục tiêu theo fold để hạn chế rò rỉ nhãn ---
 
 def te_rate(k, t, ncat, prior, smooth):
     s = np.bincount(k, weights=t, minlength=ncat)
@@ -272,7 +273,7 @@ def encodings(f, smooth=SMOOTH):
 
 
 def get_enc(f, smooth):
-    # only the default smooth is cached; alt-smooth encodings are computed fresh (RAM)
+    # Chỉ lưu mã hóa với hệ số làm trơn mặc định; các hệ số khác được tính lại khi cần.
     if smooth == SMOOTH:
         return encodings(f, smooth)
     return te_fold(*(ALL if f == "all" else FOLDS[f]), smooth=smooth)
@@ -293,7 +294,7 @@ def finish(name, oof, foldavg, refit):
     print(f"==> {name}: foldavg-vs-refit spearman {sp:.4f}", flush=True)
 
 
-# --- GLM members ---
+# --- Huấn luyện các mô hình GLM thành phần ---
 glm_names = ["glm_te20", "glm_cnt", "glm_c1"]
 GLMS = {"glm_te20": (BASE, 0.3), "glm_cnt": (BASEC, 0.3), "glm_c1": (BASE, 1.0)}
 oof_g = {n: np.zeros(n_train) for n in glm_names}
@@ -324,7 +325,7 @@ for f, (a, b) in list(enumerate(FOLDS)) + [("all", ALL)]:
 for n in glm_names:
     finish(n, oof_g[n], pred_g[n], refit_g[n])
 
-# --- GLM & GLM-boost ---
+# --- GLM và cây tăng cường từ điểm khởi tạo của GLM ---
 
 LGB = dict(n_estimators=LGB_ROUNDS, learning_rate=0.03, num_leaves=4,
            min_child_samples=100, subsample=0.8, subsample_freq=1, colsample_bytree=0.5,
@@ -398,7 +399,7 @@ run_member("lgb_raw", "lgb", use_enc=False, extra_kcnt=False)
 run_member("lgb_te50", "lgb", use_enc=True, smooth=50.0)
 
 
-# --- CatBoost on the same enc view (native categorical support) ---
+# --- Huấn luyện CatBoost trên tập mã hóa, tận dụng xử lý biến phân loại tích hợp ---
 CB_ITERS = 300 if FAST_SMOKE else 20000
 
 
@@ -451,7 +452,7 @@ def run_member_cb(name="cb_te", smooth=SMOOTH):
 
 run_member_cb()
 
-# --- GBDT & CatBoost training ---
+# --- Huấn luyện GBDT và CatBoost ---
 
 def boost_fit(kind, Xa, ya, za, n_trees=None, Xb=None, yb=None, zb=None):
     if kind == "lgb":
@@ -514,7 +515,7 @@ boost_from_glm("glm_boost_xgb", "xgb", view="joint", glm="glm_te20")
 boost_from_glm("glm_boost_c", "lgb", view="joint", glm="glm_cnt")
 boost_from_glm("glm_boost_raw", "lgb", view="raw", glm="glm_cnt")
 
-# --- Neural nets (RealMLP / TabM) ---
+# --- Huấn luyện mạng nơ-ron RealMLP và TabM ---
 
 NN_NUM_COLS = NUMS + FLAGS
 NN_BASE_TR = train_df[NN_NUM_COLS].to_numpy(np.float32)
@@ -686,7 +687,7 @@ if TRAIN_NN:
         PRED[n] = rankdata(pred_nn[n]) / n_test
         print(f"  {n:8s} OOF AUC={roc_auc_score(y_all[cover], oof_nn[n][cover]):.6f}")
 
-# --- Blending & post-processing ---
+# --- Kết hợp dự đoán và hậu xử lý vùng rủi ro thấp ---
 
 names = list(OOF.keys())
 print("members:", names)
@@ -757,7 +758,7 @@ print(f"picked={best} | OOF+Zr AUC={roc_auc_score(y_cov, oof_z):.6f}")
 assert tst_z[zones_te].max() < tst_z[~zones_te].min()
 print("zone sep OK", float(tst_z[zones_te].max()), "<", float(tst_z[~zones_te].min()))
 
-# --- Save outputs ---
+# --- Lưu dự đoán OOF, test và tệp nộp ---
 
 out = SUBS / ("submission_run4_smoke.csv" if FAST_SMOKE else "submission_run4.csv")
 pd.DataFrame({"id": sample["id"], "is_fraud": (rankdata(tst_z) - 0.5) / n_test}).to_csv(
